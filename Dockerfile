@@ -16,9 +16,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 
-# Linux yt-dlp binary (standalone, no python needed)
+# Linux yt-dlp standalone binary (self-contained, no python needed)
 ARG YTDLP_VERSION=latest
-RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/${YTDLP_VERSION}/download/yt-dlp" \
+RUN curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/${YTDLP_VERSION}/download/yt-dlp_linux" \
       -o /usr/local/bin/yt-dlp \
  && chmod +x /usr/local/bin/yt-dlp \
  && yt-dlp --version
