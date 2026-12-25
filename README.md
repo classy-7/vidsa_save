@@ -26,6 +26,19 @@ npm run build      # tsc + vite build → dist/
 npm start          # serves API + built frontend on :4000
 ```
 
+## Deploy to Render
+
+The repo includes `Dockerfile` (multi-stage: builds frontend, installs FFmpeg + Linux yt-dlp) and `render.yaml`:
+
+1. Push this folder to a Git repo.
+2. On Render → **New → Blueprint** → select the repo (or **New Web Service → Docker** with `Dockerfile`).
+3. Render injects `PORT`; the app reads it automatically. Health check: `/api/health`.
+
+Notes:
+- YouTube downloads use the Linux `yt-dlp` binary installed in the image (PATH fallback; `bin/yt-dlp.exe` is Windows-only and excluded via `.dockerignore`). Override with `YTDLP_PATH`, disable with `YTDLP_DISABLE=1`.
+- Temp jobs live in `tmp-jobs/` (ephemeral, cleaned hourly). Max upload 2 GB — Render instance disk permitting.
+- YouTube may rate-limit/block datacenter IPs; the app falls back to oEmbed preview automatically.
+
 ## API
 
 | Endpoint | Purpose |

@@ -3,11 +3,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import type { FormatOption, VideoMetadata } from '../src/lib/types';
 
-const YTDLP =
-  process.env.YTDLP_PATH ||
-  (fs.existsSync(path.resolve(process.cwd(), 'bin', 'yt-dlp.exe'))
-    ? path.resolve(process.cwd(), 'bin', 'yt-dlp.exe')
-    : 'yt-dlp');
+const exeName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
+const localBin = path.resolve(process.cwd(), 'bin', exeName);
+const YTDLP = process.env.YTDLP_PATH || (fs.existsSync(localBin) ? localBin : 'yt-dlp');
 
 export function ytdlpAvailable(): boolean {
   return fs.existsSync(YTDLP) || YTDLP === 'yt-dlp';

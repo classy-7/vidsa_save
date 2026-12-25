@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: vidsave
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render injects PORT automatically; app reads process.env.PORT
+      # Optional: pin a yt-dlp release instead of latest
+      # - key: YTDLP_VERSION
+      #   value: "2026.12.12"
+    # Uploads/jobs use ephemeral disk under tmp-jobs/ (auto-cleaned hourly)

@@ -1,0 +1,13 @@
+node_modules
+dist
+tmp-jobs
+bin
+*.log
+.git
+.github
+Dockerfile
+render.yaml
+.dockerignore
+REA-REPORT.md
+IMPLEMENTATION-REPORT.md
+README.md
