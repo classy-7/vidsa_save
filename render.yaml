@@ -12,4 +12,11 @@ services:
       # Optional: pin a yt-dlp release instead of latest
       # - key: YTDLP_VERSION
       #   value: "2026.12.12"
+      # Optional: YouTube cookies (Netscape cookies.txt content) to pass bot checks.
+      # Get them from a "Get cookies.txt" browser extension while logged into YouTube.
+      # - key: YTDLP_COOKIES
+      #   sync: false
+      # Optional: proxy for yt-dlp, e.g. http://user:pass@host:port
+      # - key: YTDLP_PROXY
+      #   sync: false
     # Uploads/jobs use ephemeral disk under tmp-jobs/ (auto-cleaned hourly)

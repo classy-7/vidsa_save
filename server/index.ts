@@ -128,8 +128,10 @@ app.post('/api/analyze/url', rateLimit(20), async (req, res) => {
 
   if (isYouTubeUrl(u)) {
     // Try real download support via yt-dlp first (user opted in; ToS risk is theirs)
+    let ytError: string | undefined;
     if (ytdlpAvailable() && process.env.YTDLP_DISABLE !== '1') {
-      const info = await analyzeYouTube(u.toString());
+      const { info, error } = await analyzeYouTube(u.toString());
+      ytError = error;
       if (info) {
         const { meta, formats } = ytInfoToResult(info);
         const job = createJob({ inputUrl: u.toString(), meta, engine: 'ytdlp' });
@@ -142,7 +144,7 @@ app.post('/api/analyze/url', rateLimit(20), async (req, res) => {
         });
         return;
       }
-      console.warn('[yt-dlp] analysis failed for', u.toString());
+      console.warn('[yt-dlp] analysis failed for', u.toString(), '—', error);
     }
     const meta = await youtubeOEmbed(u.toString());
     if (!meta?.title) {
@@ -160,7 +162,10 @@ app.post('/api/analyze/url', rateLimit(20), async (req, res) => {
       } satisfies VideoMetadata,
       formats: [],
       notice:
-        'YouTube downloads are not supported — YouTube\'s Terms of Service prohibit it and there is no authorized API for this. To process a video you own the rights to, upload the file below or paste a direct link to your own media file.',
+        (ytError
+          ? `YouTube analysis failed on this server: ${ytError}. `
+          : 'YouTube downloads are not supported on this deployment — ') +
+        'To process a video you own the rights to, upload the file below or paste a direct link to your own media file.',
     });
     return;
   }

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import type { FormatOption, VideoMetadata } from '../src/lib/types';
 
 const exeName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
@@ -9,6 +10,38 @@ const YTDLP = process.env.YTDLP_PATH || (fs.existsSync(localBin) ? localBin : 'y
 
 export function ytdlpAvailable(): boolean {
   return fs.existsSync(YTDLP) || YTDLP === 'yt-dlp';
+}
+
+// Extra args for cookies/proxy, configured via env:
+//   YTDLP_COOKIES      - Netscape-format cookies.txt *content* (for hosts without disks)
+//   YTDLP_COOKIES_FILE - path to a cookies.txt file
+//   YTDLP_PROXY        - http://user:pass@host:port proxy URL
+let cookieFilePath: string | null | undefined;
+function cookieArgs(): string[] {
+  if (process.env.YTDLP_COOKIES_FILE && fs.existsSync(process.env.YTDLP_COOKIES_FILE)) {
+    return ['--cookies', process.env.YTDLP_COOKIES_FILE];
+  }
+  const content = process.env.YTDLP_COOKIES;
+  if (content && content.includes('youtube')) {
+    if (cookieFilePath === undefined) {
+      try {
+        cookieFilePath = path.join(os.tmpdir(), 'vidsave-ytdlp-cookies.txt');
+        fs.writeFileSync(cookieFilePath, content, { mode: 0o600 });
+      } catch {
+        cookieFilePath = null;
+      }
+    }
+    return cookieFilePath ? ['--cookies', cookieFilePath] : [];
+  }
+  return [];
+}
+
+function proxyArgs(): string[] {
+  return process.env.YTDLP_PROXY ? ['--proxy', process.env.YTDLP_PROXY] : [];
+}
+
+function sharedArgs(): string[] {
+  return [...cookieArgs(), ...proxyArgs()];
 }
 
 export interface YtFormat {
@@ -35,32 +68,38 @@ export interface YtInfo {
   formats?: YtFormat[];
 }
 
-export function analyzeYouTube(url: string, timeoutMs = 90000): Promise<YtInfo | null> {
+export interface AnalyzeOutcome {
+  info: YtInfo | null;
+  error?: string;
+}
+
+export function analyzeYouTube(url: string, timeoutMs = 90000): Promise<AnalyzeOutcome> {
   return new Promise((resolve) => {
-    const p = spawn(YTDLP, ['-J', '--no-playlist', '--no-warnings', url], { windowsHide: true });
+    const p = spawn(YTDLP, ['-J', '--no-playlist', '--no-warnings', ...sharedArgs(), url], { windowsHide: true });
     let out = '';
     let err = '';
     const timer = setTimeout(() => {
       p.kill('SIGKILL');
-      resolve(null);
+      resolve({ info: null, error: 'Analysis timed out' });
     }, timeoutMs);
     p.stdout.on('data', (d) => (out += d.toString()));
     p.stderr.on('data', (d) => (err += d.toString()));
-    p.on('error', () => {
+    p.on('error', (e) => {
       clearTimeout(timer);
-      resolve(null);
+      resolve({ info: null, error: String(e) });
     });
     p.on('close', (code) => {
       clearTimeout(timer);
       if (code !== 0 || !out.trim()) {
+        const reason = err.trim().split('\n').filter(Boolean).pop()?.slice(0, 300) || `exit code ${code}`;
         console.error('[yt-dlp analyze failed]', err.slice(-500));
-        resolve(null);
+        resolve({ info: null, error: reason });
         return;
       }
       try {
-        resolve(JSON.parse(out));
+        resolve({ info: JSON.parse(out) });
       } catch {
-        resolve(null);
+        resolve({ info: null, error: 'Could not parse yt-dlp output' });
       }
     });
   });
@@ -199,7 +238,7 @@ export interface YtDlpJobOpts {
 }
 
 export function runYtDlp(opts: YtDlpJobOpts): Promise<{ code: number | null; stderrTail: string; outputPath?: string }> {
-  const args: string[] = ['--no-playlist', '--no-warnings', '-o', path.join(opts.outDir, 'output.%(ext)s')];
+  const args: string[] = ['--no-playlist', '--no-warnings', ...sharedArgs(), '-o', path.join(opts.outDir, 'output.%(ext)s')];
 
   if (opts.audioOnly) {
     args.push('-x', '--audio-format', opts.container === 'wav' ? 'wav' : 'mp3');
