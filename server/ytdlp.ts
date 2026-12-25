@@ -44,6 +44,52 @@ function sharedArgs(): string[] {
   return [...cookieArgs(), ...proxyArgs()];
 }
 
+// YouTube "player clients" — the web client triggers bot checks on datacenter
+// IPs; android/ios/tv often bypass them without cookies.
+const CLIENTS = ['default', 'android', 'ios', 'tv', 'web_safari'];
+export const YTDLP_CLIENTS = CLIENTS;
+
+function clientArgs(client?: string): string[] {
+  return client && client !== 'default'
+    ? ['--extractor-args', `youtube:player_client=${client}`]
+    : [];
+}
+
+function attemptAnalyze(url: string, client: string, timeoutMs: number): Promise<{ info: YtInfo | null; error?: string }> {
+  return new Promise((resolve) => {
+    const p = spawn(
+      YTDLP,
+      ['-J', '--no-playlist', '--no-warnings', ...sharedArgs(), ...clientArgs(client), url],
+      { windowsHide: true }
+    );
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => {
+      p.kill('SIGKILL');
+      resolve({ info: null, error: 'timed out' });
+    }, timeoutMs);
+    p.stdout.on('data', (d) => (out += d.toString()));
+    p.stderr.on('data', (d) => (err += d.toString()));
+    p.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ info: null, error: String(e) });
+    });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || !out.trim()) {
+        const reason = err.trim().split('\n').filter(Boolean).pop()?.slice(0, 300) || `exit code ${code}`;
+        resolve({ info: null, error: reason });
+        return;
+      }
+      try {
+        resolve({ info: JSON.parse(out) });
+      } catch {
+        resolve({ info: null, error: 'Could not parse yt-dlp output' });
+      }
+    });
+  });
+}
+
 export interface YtFormat {
   format_id: string;
   ext: string;
@@ -71,38 +117,23 @@ export interface YtInfo {
 export interface AnalyzeOutcome {
   info: YtInfo | null;
   error?: string;
+  client?: string; // which player client worked (reused for downloads)
 }
 
-export function analyzeYouTube(url: string, timeoutMs = 90000): Promise<AnalyzeOutcome> {
-  return new Promise((resolve) => {
-    const p = spawn(YTDLP, ['-J', '--no-playlist', '--no-warnings', ...sharedArgs(), url], { windowsHide: true });
-    let out = '';
-    let err = '';
-    const timer = setTimeout(() => {
-      p.kill('SIGKILL');
-      resolve({ info: null, error: 'Analysis timed out' });
-    }, timeoutMs);
-    p.stdout.on('data', (d) => (out += d.toString()));
-    p.stderr.on('data', (d) => (err += d.toString()));
-    p.on('error', (e) => {
-      clearTimeout(timer);
-      resolve({ info: null, error: String(e) });
-    });
-    p.on('close', (code) => {
-      clearTimeout(timer);
-      if (code !== 0 || !out.trim()) {
-        const reason = err.trim().split('\n').filter(Boolean).pop()?.slice(0, 300) || `exit code ${code}`;
-        console.error('[yt-dlp analyze failed]', err.slice(-500));
-        resolve({ info: null, error: reason });
-        return;
-      }
-      try {
-        resolve({ info: JSON.parse(out) });
-      } catch {
-        resolve({ info: null, error: 'Could not parse yt-dlp output' });
-      }
-    });
-  });
+export async function analyzeYouTube(url: string): Promise<AnalyzeOutcome> {
+  let lastError = '';
+  for (const client of CLIENTS) {
+    const { info, error } = await attemptAnalyze(url, client, client === 'default' ? 60000 : 45000);
+    if (info) {
+      if (client !== 'default') console.log(`[yt-dlp] client '${client}' worked for`, url);
+      return { info, client };
+    }
+    lastError = error || lastError;
+    // bot-check / auth errors → try next client; other errors also worth retrying once
+    console.warn(`[yt-dlp] client '${client}' failed:`, error);
+  }
+  console.error('[yt-dlp analyze failed]', lastError);
+  return { info: null, error: lastError || 'All player clients failed' };
 }
 
 const MAX_HEIGHT = 1440; // user-requested cap
@@ -233,12 +264,13 @@ export interface YtDlpJobOpts {
   container: 'mp4' | 'webm' | 'mkv' | 'mp3' | 'wav';
   height?: number;
   audioOnly?: boolean;
+  client?: string; // player client that worked during analysis
   onProgress?: (pct: number, stage: string) => void;
   signal?: AbortSignal;
 }
 
 export function runYtDlp(opts: YtDlpJobOpts): Promise<{ code: number | null; stderrTail: string; outputPath?: string }> {
-  const args: string[] = ['--no-playlist', '--no-warnings', ...sharedArgs(), '-o', path.join(opts.outDir, 'output.%(ext)s')];
+  const args: string[] = ['--no-playlist', '--no-warnings', ...sharedArgs(), ...clientArgs(opts.client), '-o', path.join(opts.outDir, 'output.%(ext)s')];
 
   if (opts.audioOnly) {
     args.push('-x', '--audio-format', opts.container === 'wav' ? 'wav' : 'mp3');

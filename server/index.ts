@@ -130,11 +130,11 @@ app.post('/api/analyze/url', rateLimit(20), async (req, res) => {
     // Try real download support via yt-dlp first (user opted in; ToS risk is theirs)
     let ytError: string | undefined;
     if (ytdlpAvailable() && process.env.YTDLP_DISABLE !== '1') {
-      const { info, error } = await analyzeYouTube(u.toString());
+      const { info, error, client } = await analyzeYouTube(u.toString());
       ytError = error;
       if (info) {
         const { meta, formats } = ytInfoToResult(info);
-        const job = createJob({ inputUrl: u.toString(), meta, engine: 'ytdlp' });
+        const job = createJob({ inputUrl: u.toString(), meta, engine: 'ytdlp', ytClient: client });
         res.json({
           meta,
           formats,

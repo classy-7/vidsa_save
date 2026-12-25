@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Job, VideoMetadata } from '../src/lib/types';
 import { runFfmpeg } from './media';
-import { runYtDlp } from './ytdlp';
+import { runYtDlp, YTDLP_CLIENTS } from './ytdlp';
 
 export interface JobRecord extends Job {
   inputPath?: string; // uploaded file
   inputUrl?: string; // remote URL
   engine?: 'ffmpeg' | 'ytdlp';
+  ytClient?: string; // yt-dlp player client that worked at analysis time
   outputPath?: string;
   dir: string;
   meta?: VideoMetadata;
@@ -23,7 +24,7 @@ const JOBS = new Map<string, JobRecord>();
 const TMP_ROOT = path.resolve(process.cwd(), 'tmp-jobs');
 fs.mkdirSync(TMP_ROOT, { recursive: true });
 
-export function createJob(init: { inputPath?: string; inputUrl?: string; meta: VideoMetadata; engine?: 'ffmpeg' | 'ytdlp' }): JobRecord {
+export function createJob(init: { inputPath?: string; inputUrl?: string; meta: VideoMetadata; engine?: 'ffmpeg' | 'ytdlp'; ytClient?: string }): JobRecord {
   const id = randomUUID();
   const dir = path.join(TMP_ROOT, id);
   fs.mkdirSync(dir, { recursive: true });
@@ -37,6 +38,7 @@ export function createJob(init: { inputPath?: string; inputUrl?: string; meta: V
     inputPath: init.inputPath,
     inputUrl: init.inputUrl,
     engine: init.engine ?? 'ffmpeg',
+    ytClient: init.ytClient,
     listeners: new Set(),
   };
   JOBS.set(id, job);
@@ -140,19 +142,39 @@ async function startYtDlpJob(
     opts.ytdlp ?? { container: opts.container as 'mp4' };
   setStatus(job, 'processing', { progress: 0, stage: 'Fetching video info…' });
 
-  const { code, stderrTail, outputPath } = await runYtDlp({
-    url,
-    outDir: job.dir,
-    container: spec.container,
-    height: spec.height,
-    audioOnly: spec.audioOnly,
-    signal: job.abort.signal,
-    onProgress: (pct, stage) => {
-      if (pct >= 0) job.progress = pct;
-      job.stage = stage;
-      emit(job);
-    },
-  });
+  // Try the client that worked at analysis time first, then fall back to others
+  const clients = [...new Set([job.ytClient, ...YTDLP_CLIENTS].filter(Boolean) as string[])];
+  let code: number | null = 1;
+  let stderrTail = '';
+  let outputPath: string | undefined;
+  for (const client of clients) {
+    if (job.abort.signal.aborted) break;
+    setStatus(job, 'processing', { progress: 0, stage: `Fetching video info (${client})…` });
+    const r = await runYtDlp({
+      url,
+      outDir: job.dir,
+      container: spec.container,
+      height: spec.height,
+      audioOnly: spec.audioOnly,
+      client,
+      signal: job.abort.signal,
+      onProgress: (pct, stage) => {
+        if (pct >= 0) job.progress = pct;
+        job.stage = stage;
+        emit(job);
+      },
+    });
+    code = r.code;
+    stderrTail = r.stderrTail;
+    outputPath = r.outputPath;
+    if (code === 0 && outputPath) break;
+    // clean partial output before next client attempt
+    try {
+      for (const f of fs.readdirSync(job.dir)) {
+        if (f.startsWith('output.')) fs.rmSync(path.join(job.dir, f), { force: true });
+      }
+    } catch {}
+  }
 
   if (job.status === 'cancelled') return;
 
